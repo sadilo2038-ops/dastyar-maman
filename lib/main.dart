@@ -253,4 +253,3 @@ class _ChatPageState extends State<ChatPage> {
                 style: TextStyle(fontSize: 12),
               ),
             ],
-
