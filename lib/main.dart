@@ -1,6 +1,6 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
 void main() {
   runApp(const DastyarMamanApp());
@@ -33,19 +33,43 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   final controller = TextEditingController();
   final scrollController = ScrollController();
+  final FlutterTts speech = FlutterTts();
   final List<String> messages = [];
+  bool exitPending = false;
+
+  Future<void> speakMessage(String text) async {
+    try {
+      await speech.setLanguage('fa-IR');
+      await speech.setSpeechRate(0.45);
+      await speech.setVolume(1.0);
+      await speech.setPitch(1.0);
+      await speech.speak(text);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'صدای فارسی روی گوشی فعال نیست. زبان فارسی را در تنظیمات تبدیل متن به گفتار نصب کن.',
+            textDirection: TextDirection.rtl,
+          ),
+        ),
+      );
+    }
+  }
 
   void sendMessage() {
     final text = controller.text.trim();
     if (text.isEmpty) return;
 
+    const reply =
+        'سلام مامانی عزیزم 🌷 من همیشه کنارتم. چطور می‌تونم کمکت کنم؟';
+
     setState(() {
       messages.add(text);
-      messages.add(
-        'سلام مامانی عزیزم 🌷 من همیشه کنارتم. چطور می‌تونم کمکت کنم؟',
-      );
+      messages.add(reply);
     });
     controller.clear();
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (scrollController.hasClients) {
         scrollController.animateTo(
@@ -55,34 +79,25 @@ class _ChatPageState extends State<ChatPage> {
         );
       }
     });
+
+    speakMessage(reply);
   }
 
   Future<void> confirmExit() async {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('یه لحظه مامانی جان... 🌸'),
-          ],
-        ),
-      ),
-    );
+    if (exitPending) return;
+    setState(() => exitPending = true);
 
     await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
 
-    Navigator.of(context, rootNavigator: true).pop();
+    setState(() => exitPending = false);
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text(
-          'مامانی مطمعنی میخوای از پیشم بری🥺',
+          'مامان می‌خوای از پیشم بری؟ 🥺',
           textAlign: TextAlign.center,
           textDirection: TextDirection.rtl,
         ),
@@ -108,6 +123,7 @@ class _ChatPageState extends State<ChatPage> {
   void dispose() {
     controller.dispose();
     scrollController.dispose();
+    speech.stop();
     super.dispose();
   }
 
@@ -121,8 +137,14 @@ class _ChatPageState extends State<ChatPage> {
         backgroundColor: const Color(0xFFFFD8E9),
         actions: [
           IconButton(
-            onPressed: confirmExit,
-            icon: const Icon(Icons.logout),
+            onPressed: exitPending ? null : confirmExit,
+            icon: exitPending
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.logout),
             tooltip: 'خروج',
           ),
         ],
@@ -164,11 +186,7 @@ class _ChatPageState extends State<ChatPage> {
               ),
               child: const Column(
                 children: [
-                  Icon(
-                    Icons.favorite,
-                    color: Colors.white,
-                    size: 50,
-                  ),
+                  Icon(Icons.favorite, color: Colors.white, size: 50),
                   SizedBox(height: 10),
                   Text(
                     'همیشه کنار مامان',
@@ -209,7 +227,10 @@ class _ChatPageState extends State<ChatPage> {
                               : Alignment.centerLeft,
                           child: Container(
                             margin: const EdgeInsets.symmetric(vertical: 5),
-                            padding: const EdgeInsets.all(13),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
                             decoration: BoxDecoration(
                               color: index.isEven
                                   ? const Color(0xFFFFD7E8)
@@ -222,9 +243,26 @@ class _ChatPageState extends State<ChatPage> {
                                 ),
                               ],
                             ),
-                            child: Text(
-                              messages[index],
-                              textDirection: TextDirection.rtl,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    messages[index],
+                                    textDirection: TextDirection.rtl,
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'خواندن پیام با صدا',
+                                  onPressed: () => speakMessage(messages[index]),
+                                  icon: const Icon(
+                                    Icons.volume_up_rounded,
+                                    color: Colors.pink,
+                                    size: 21,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         );
