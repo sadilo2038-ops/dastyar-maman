@@ -32,6 +32,7 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final controller = TextEditingController();
+  final scrollController = ScrollController();
   final List<String> messages = [];
 
   void sendMessage() {
@@ -45,6 +46,15 @@ class _ChatPageState extends State<ChatPage> {
       );
     });
     controller.clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scrollController.hasClients) {
+        scrollController.animateTo(
+          scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> confirmExit() async {
@@ -72,7 +82,7 @@ class _ChatPageState extends State<ChatPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text(
-          'مامانی مطمئنی می‌خوای از پیشم بری؟ 🥺',
+          'مامانی مطمعنی میخوای از پیشم بری🥺',
           textAlign: TextAlign.center,
           textDirection: TextDirection.rtl,
         ),
@@ -97,6 +107,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     controller.dispose();
+    scrollController.dispose();
     super.dispose();
   }
 
@@ -188,6 +199,7 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                     )
                   : ListView.builder(
+                      controller: scrollController,
                       padding: const EdgeInsets.all(12),
                       itemCount: messages.length,
                       itemBuilder: (context, index) {
