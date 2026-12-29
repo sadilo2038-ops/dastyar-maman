@@ -353,17 +353,50 @@ class _ChatPageState extends State<ChatPage> {
             ),
             Expanded(
               child: messages.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'سلام مامانی جان! 🌸\nمن همیشه کنارتم.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 21,
-                          color: Color(0xFF874766),
-                        ),
-                      ),
-                    )
-                  : ListView.builder(
+                  ? Center(
+                      child: isModelReady
+                          ? const Text(
+                              'سلام مامانی جان! 🌸\\nمن همیشه کنارتم.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 21,
+                                color: Color(0xFF874766),
+                              ),
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isModelBusy)
+                                    const CircularProgressIndicator()
+                                  else
+                                    const Icon(
+                                      Icons.memory_rounded,
+                                      size: 42,
+                                      color: Colors.pink,
+                                    ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    modelStatus,
+                                    textAlign: TextAlign.center,
+                                    textDirection: TextDirection.rtl,
+                                    style: const TextStyle(
+                                      color: Color(0xFF874766),
+                                    ),
+                                  ),
+                                  if (!isModelBusy) ...[
+                                    const SizedBox(height: 12),
+                                    FilledButton.icon(
+                                      onPressed: prepareModel,
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text('تلاش دوباره'),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                    ): ListView.builder(
                       controller: scrollController,
                       padding: const EdgeInsets.all(12),
                       itemCount: messages.length,
