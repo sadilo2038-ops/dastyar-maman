@@ -159,8 +159,8 @@ class _ChatPageState extends State<ChatPage> {
           'مدل دانلود شد؛ در حال بارگذاری با حالت کم‌مصرف (حافظه آزاد: $freeRamMb مگابایت)...');
       await llama.loadModel(
         modelPath: modelPath,
-        threads: 2,
-        contextSize: 1024,
+        threads: 1,
+        contextSize: 512,
         gpuLayers: 0,
       );
 
