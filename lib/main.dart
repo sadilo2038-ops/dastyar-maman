@@ -175,7 +175,7 @@ class _ChatPageState extends State<ChatPage> {
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text(
-          'مامان می‌خوای از پیشم بری؟ 🥺',
+          'مامانی مطمعنی میخوای از پیشم بری🥺',
           textAlign: TextAlign.center,
           textDirection: TextDirection.rtl,
         ),
