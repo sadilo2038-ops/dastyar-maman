@@ -39,17 +39,44 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> speakMessage(String text) async {
     try {
+      await speech.stop();
+      final languageAvailable = await speech.isLanguageAvailable('fa-IR');
+      if (languageAvailable == false) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'صدای فارسی روی گوشی نصب یا فعال نیست. از تنظیمات «تبدیل متن به گفتار» زبان فارسی را نصب کن.',
+              textDirection: TextDirection.rtl,
+            ),
+          ),
+        );
+        return;
+      }
+
       await speech.setLanguage('fa-IR');
       await speech.setSpeechRate(0.45);
       await speech.setVolume(1.0);
       await speech.setPitch(1.0);
-      await speech.speak(text);
-    } catch (_) {
+      await speech.awaitSpeakCompletion(true);
+      final result = await speech.speak(text);
+
+      if (result == 0 && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'موتور گفتار نتوانست صدا را پخش کند. صدای رسانه و موتور تبدیل متن به گفتار گوشی را بررسی کن.',
+              textDirection: TextDirection.rtl,
+            ),
+          ),
+        );
+      }
+    } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'صدای فارسی روی گوشی فعال نیست. زبان فارسی را در تنظیمات تبدیل متن به گفتار نصب کن.',
+            'خطای پخش صدا: $error',
             textDirection: TextDirection.rtl,
           ),
         ),
