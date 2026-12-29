@@ -137,11 +137,31 @@ class _ChatPageState extends State<ChatPage> {
         setState(() => modelStatus = 'مدل پیدا شد؛ در حال بارگذاری...');
       }
 
-      setState(() => modelStatus = 'در حال بارگذاری مدل روی گوشی...');
+      final modelSize = await modelFile.length();
+      if (modelSize < 450000000) {
+        await modelFile.delete();
+        throw Exception('دانلود مدل کامل نشده است؛ دوباره با اینترنت پایدار امتحان کن.');
+      }
+
+      setState(() => modelStatus = 'در حال بررسی حافظه آزاد گوشی...');
+      final device = await llama.detectGpu();
+      final freeRamMb = device.freeRamBytes ~/ (1024 * 1024);
+      if (freeRamMb < 900) {
+        if (!mounted) return;
+        setState(() {
+          modelStatus =
+              'حافظه آزاد گوشی فقط $freeRamMb مگابایت است. برنامه را ببند، برنامه‌های دیگر را ببند و دوباره تلاش کن.';
+        });
+        return;
+      }
+
+      setState(() => modelStatus =
+          'مدل دانلود شد؛ در حال بارگذاری با حالت کم‌مصرف (حافظه آزاد: $freeRamMb مگابایت)...');
       await llama.loadModel(
         modelPath: modelPath,
         threads: 2,
-        contextSize: 2048,
+        contextSize: 1024,
+        gpuLayers: 0,
       );
 
       if (!mounted) return;
