@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:llama_flutter_android/llama_flutter_android.dart';
+import 'package:path_provider/path_provider.dart';
 
 void main() {
   runApp(const DastyarMamanApp());
@@ -34,8 +38,19 @@ class _ChatPageState extends State<ChatPage> {
   final controller = TextEditingController();
   final scrollController = ScrollController();
   final FlutterTts speech = FlutterTts();
+  final LlamaController llama = LlamaController();
   final List<String> messages = [];
+  final List<ChatMessage> conversation = [];
   bool exitPending = false;
+  bool isModelReady = false;
+  bool isModelBusy = false;
+  bool isGenerating = false;
+  double modelDownloadProgress = 0;
+  String modelStatus = 'برای شروع، مدل آفلاین را دانلود کن';
+
+  static const String modelUrl =
+      'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf';
+  static const String modelFileName = 'qwen2.5-0.5b-instruct-q4_k_m.gguf';
 
   Future<void> speakMessage(String text) async {
     try {
@@ -84,18 +99,106 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  void sendMessage() {
-    final text = controller.text.trim();
-    if (text.isEmpty) return;
+  Future<void> downloadAndLoadModel() async {
+    if (isModelBusy || isModelReady) return;
+    setState(() {
+      isModelBusy = true;
+      modelDownloadProgress = 0;
+      modelStatus = 'در حال آماده‌سازی مدل هوش مصنوعی...';
+    });
 
-    const reply =
-        'سلام مامانی عزیزم 🌷 من همیشه کنارتم. چطور می‌تونم کمکت کنم؟';
+    try {
+      final directory = await getApplicationSupportDirectory();
+      final modelPath = '${directory.path}/$modelFileName';
+      final modelFile = File(modelPath);
+
+      if (!await modelFile.exists() || await modelFile.length() < 100000000) {
+        setState(() => modelStatus = 'در حال دانلود مدل ۴۹۱ مگابایتی...');
+        await Dio().download(
+          modelUrl,
+          modelPath,
+          deleteOnError: true,
+          onReceiveProgress: (received, total) {
+            if (total > 0 && mounted) {
+              setState(() {
+                modelDownloadProgress = received / total;
+                modelStatus =
+                    'دانلود مدل: ${(modelDownloadProgress * 100).toStringAsFixed(0)}٪';
+              });
+            }
+          },
+          options: Options(
+            followRedirects: true,
+            receiveTimeout: const Duration(minutes: 30),
+            sendTimeout: const Duration(minutes: 2),
+          ),
+        );
+      } else {
+        setState(() => modelStatus = 'مدل پیدا شد؛ در حال بارگذاری...');
+      }
+
+      setState(() => modelStatus = 'در حال بارگذاری مدل روی گوشی...');
+      await llama.loadModel(
+        modelPath: modelPath,
+        threads: 2,
+        contextSize: 2048,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        isModelReady = true;
+        modelStatus = 'هوش مصنوعی آفلاین آماده است 💗';
+        modelDownloadProgress = 1;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        isModelReady = false;
+        modelStatus = 'خطا در آماده‌سازی مدل: $error';
+      });
+    } finally {
+      if (mounted) setState(() => isModelBusy = false);
+    }
+  }
+
+  Future<void> sendMessage() async {
+    final text = controller.text.trim();
+    if (text.isEmpty || isGenerating) return;
+
+    if (!isModelReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'اول مدل هوش مصنوعی آفلاین را از بالای صفحه دانلود و آماده کن.',
+            textDirection: TextDirection.rtl,
+          ),
+        ),
+      );
+      return;
+    }
 
     setState(() {
       messages.add(text);
-      messages.add(reply);
+      messages.add('');
+      conversation.add(ChatMessage(role: 'user', content: text));
+      isGenerating = true;
     });
     controller.clear();
+
+    final assistantIndex = messages.length - 1;
+    final recentConversation = conversation.length > 10
+        ? conversation.sublist(conversation.length - 10)
+        : List<ChatMessage>.from(conversation);
+    final chatMessages = <ChatMessage>[
+      ChatMessage(
+        role: 'system',
+        content:
+            'تو دستیار مامان هستی؛ یک دستیار فارسی‌زبان، مهربان، دقیق و مفید. '
+            'همیشه به فارسی روان پاسخ بده. اگر پاسخ را نمی‌دانی، صادقانه بگو. '
+            'برای دستور غذا و نظافت، راهنمایی کوتاه و مرحله‌به‌مرحله بده.',
+      ),
+      ...recentConversation,
+    ];
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (scrollController.hasClients) {
@@ -107,7 +210,35 @@ class _ChatPageState extends State<ChatPage> {
       }
     });
 
-    speakMessage(reply);
+    var reply = '';
+    try {
+      await for (final token in llama.generateChat(
+        messages: chatMessages,
+        template: 'chatml',
+        maxTokens: 256,
+        temperature: 0.7,
+        repeatPenalty: 1.15,
+      )) {
+        reply += token;
+        if (!mounted) return;
+        setState(() => messages[assistantIndex] = reply);
+      }
+
+      if (reply.trim().isEmpty) {
+        reply = 'ببخش مامانی، نتونستم جواب بسازم. دوباره امتحان کن.';
+        if (mounted) setState(() => messages[assistantIndex] = reply);
+      }
+      conversation.add(ChatMessage(role: 'assistant', content: reply));
+      await speakMessage(reply);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          messages[assistantIndex] = 'خطا در پاسخ‌گویی هوش مصنوعی: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => isGenerating = false);
+    }
   }
 
   Future<void> confirmExit() async {
@@ -151,6 +282,7 @@ class _ChatPageState extends State<ChatPage> {
     controller.dispose();
     scrollController.dispose();
     speech.stop();
+    llama.dispose();
     super.dispose();
   }
 
@@ -163,6 +295,20 @@ class _ChatPageState extends State<ChatPage> {
         centerTitle: true,
         backgroundColor: const Color(0xFFFFD8E9),
         actions: [
+          IconButton(
+            onPressed: isModelBusy || isModelReady ? null : downloadAndLoadModel,
+            tooltip: isModelReady ? 'مدل آماده است' : 'دانلود هوش مصنوعی آفلاین',
+            icon: isModelBusy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    isModelReady ? Icons.memory_rounded : Icons.download_rounded,
+                    color: isModelReady ? Colors.green : Colors.pink,
+                  ),
+          ),
           IconButton(
             onPressed: exitPending ? null : confirmExit,
             icon: exitPending
@@ -231,6 +377,30 @@ class _ChatPageState extends State<ChatPage> {
                 ],
               ),
             ),
+            if (!isModelReady) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    Text(
+                      modelStatus,
+                      textDirection: TextDirection.rtl,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Color(0xFF874766)),
+                    ),
+                    if (isModelBusy || modelDownloadProgress > 0)
+                      LinearProgressIndicator(value: modelDownloadProgress == 0 ? null : modelDownloadProgress),
+                    const SizedBox(height: 8),
+                    if (!isModelBusy)
+                      FilledButton.icon(
+                        onPressed: downloadAndLoadModel,
+                        icon: const Icon(Icons.download),
+                        label: const Text('دانلود و آماده‌سازی هوش مصنوعی آفلاین'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             Expanded(
               child: messages.isEmpty
                   ? const Center(
@@ -318,7 +488,7 @@ class _ChatPageState extends State<ChatPage> {
                   ),
                   const SizedBox(width: 8),
                   IconButton(
-                    onPressed: sendMessage,
+                    onPressed: isGenerating ? null : sendMessage,
                     icon: const Icon(Icons.send_rounded),
                     color: Colors.pink,
                   ),
