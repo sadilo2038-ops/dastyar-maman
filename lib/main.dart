@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:llama_flutter_android/llama_flutter_android.dart';
 
 void main() {
   runApp(const DastyarMamanApp());
@@ -35,12 +35,70 @@ class _ChatPageState extends State<ChatPage> {
   final controller = TextEditingController();
   final scrollController = ScrollController();
   final FlutterTts speech = FlutterTts();
+  final LlamaController llama = LlamaController();
   final List<String> messages = [];
-  final List<Map<String, String>> conversation = [];
+  final List<ChatMessage> conversation = [];
   bool exitPending = false;
+  bool isModelReady = false;
+  bool isModelBusy = true;
   bool isGenerating = false;
-  static const String chatApiUrl =
-      'https://YOUR-VERCEL-PROJECT.vercel.app/api/chat';
+  String modelStatus = 'در حال آماده‌سازی هوش مصنوعی آفلاین...';
+  static const MethodChannel modelChannel =
+      MethodChannel('dastyar_maman/model');
+
+  @override
+  void initState() {
+    super.initState();
+    prepareModel();
+  }
+
+  Future<void> prepareModel() async {
+    if (isModelBusy && isModelReady) return;
+    setState(() {
+      isModelBusy = true;
+      modelStatus = 'در حال آماده‌سازی مدل آفلاین...';
+    });
+    try {
+      final modelPath = await modelChannel.invokeMethod<String>(
+        'copyBundledModel',
+      );
+      if (modelPath == null || modelPath.isEmpty) {
+        throw Exception('فایل مدل داخل برنامه پیدا نشد.');
+      }
+
+      final device = await llama.detectGpu();
+      final freeRamMb = device.freeRamBytes ~/ (1024 * 1024);
+      if (freeRamMb < 1200) {
+        throw Exception(
+          'حافظه آزاد گوشی فقط $freeRamMb مگابایت است. برنامه‌های دیگر را ببند و دوباره تلاش کن.',
+        );
+      }
+
+      if (mounted) {
+        setState(() => modelStatus = 'مدل پیدا شد؛ در حال بارگذاری روی گوشی...');
+      }
+      await llama.loadModel(
+        modelPath: modelPath,
+        threads: 3,
+        contextSize: 1024,
+        gpuLayers: 0,
+      );
+      if (!mounted) return;
+      setState(() {
+        isModelReady = true;
+        modelStatus = 'هوش مصنوعی آفلاین آماده است 💗';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          isModelReady = false;
+          modelStatus = 'آماده‌سازی ناموفق بود: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => isModelBusy = false);
+    }
+  }
 
   Future<void> speakMessage(String text) async {
     try {
@@ -93,10 +151,22 @@ class _ChatPageState extends State<ChatPage> {
     final text = controller.text.trim();
     if (text.isEmpty || isGenerating) return;
 
+    if (!isModelReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'هوش مصنوعی هنوز آماده نشده است؛ چند لحظه صبر کن.',
+            textDirection: TextDirection.rtl,
+          ),
+        ),
+      );
+      return;
+    }
+
     setState(() {
       messages.add(text);
       messages.add('');
-      conversation.add({'role': 'user', 'content': text});
+      conversation.add(ChatMessage(role: 'user', content: text));
       isGenerating = true;
     });
     controller.clear();
@@ -104,7 +174,17 @@ class _ChatPageState extends State<ChatPage> {
     final assistantIndex = messages.length - 1;
     final recentConversation = conversation.length > 10
         ? conversation.sublist(conversation.length - 10)
-        : List<Map<String, String>>.from(conversation);
+        : List<ChatMessage>.from(conversation);
+    final chatMessages = <ChatMessage>[
+      ChatMessage(
+        role: 'system',
+        content:
+            'تو دستیار مامان هستی؛ یک دستیار فارسی‌زبان، مهربان، دقیق و مفید. '
+            'همیشه به فارسی روان پاسخ بده. اگر پاسخ را نمی‌دانی، صادقانه بگو. '
+            'برای غذا و نظافت راهنمایی کوتاه و مرحله‌به‌مرحله بده.',
+      ),
+      ...recentConversation,
+    ];
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (scrollController.hasClients) {
@@ -116,49 +196,33 @@ class _ChatPageState extends State<ChatPage> {
       }
     });
 
+    var reply = '';
     try {
-      // Give the assistant a natural two-second pause before replying.
       await Future.delayed(const Duration(seconds: 2));
       if (!mounted) return;
+      await for (final token in llama.generateChat(
+        messages: chatMessages,
+        template: 'chatml',
+        maxTokens: 256,
+        temperature: 0.7,
+        repeatPenalty: 1.15,
+      )) {
+        reply += token;
+        if (!mounted) return;
+        setState(() => messages[assistantIndex] = reply);
+      }
 
-      final response = await Dio().post(
-        chatApiUrl,
-        data: {'messages': recentConversation},
-        options: Options(
-          contentType: Headers.jsonContentType,
-          receiveTimeout: const Duration(seconds: 70),
-          sendTimeout: const Duration(seconds: 20),
-        ),
-      );
-
-      final reply = response.data is Map
-          ? (response.data['reply']?.toString() ?? '')
-          : '';
       if (reply.trim().isEmpty) {
-        throw Exception('پاسخ خالی از سرور دریافت شد.');
+        reply = 'ببخش مامانی، نتونستم جواب بسازم. دوباره امتحان کن.';
+        if (mounted) setState(() => messages[assistantIndex] = reply);
       }
-
-      if (!mounted) return;
-      setState(() {
-        messages[assistantIndex] = reply;
-        conversation.add({'role': 'assistant', 'content': reply});
-      });
+      conversation.add(ChatMessage(role: 'assistant', content: reply));
       await speakMessage(reply);
-    } on DioException catch (error) {
-      final serverMessage = error.response?.data is Map
-          ? error.response?.data['error']?.toString()
-          : null;
-      final message = serverMessage ??
-          (error.type == DioExceptionType.connectionTimeout ||
-                  error.type == DioExceptionType.receiveTimeout
-              ? 'پاسخ‌گویی طول کشید؛ اینترنت را بررسی کن و دوباره بفرست.'
-              : 'اتصال به سرور برقرار نشد. آدرس سرور و اینترنت را بررسی کن.');
-      if (mounted) {
-        setState(() => messages[assistantIndex] = message);
-      }
     } catch (error) {
       if (mounted) {
-        setState(() => messages[assistantIndex] = 'خطا در پاسخ‌گویی: $error');
+        setState(() {
+          messages[assistantIndex] = 'خطا در پاسخ‌گویی هوش مصنوعی: $error';
+        });
       }
     } finally {
       if (mounted) setState(() => isGenerating = false);
@@ -206,6 +270,7 @@ class _ChatPageState extends State<ChatPage> {
     controller.dispose();
     scrollController.dispose();
     speech.stop();
+    llama.dispose();
     super.dispose();
   }
 
@@ -373,7 +438,7 @@ class _ChatPageState extends State<ChatPage> {
                   ),
                   const SizedBox(width: 8),
                   IconButton(
-                    onPressed: isGenerating ? null : sendMessage,
+                    onPressed: isGenerating || !isModelReady ? null : sendMessage,
                     icon: const Icon(Icons.send_rounded),
                     color: Colors.pink,
                   ),
