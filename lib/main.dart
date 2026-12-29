@@ -117,6 +117,10 @@ class _ChatPageState extends State<ChatPage> {
     });
 
     try {
+      // Give the assistant a natural two-second pause before replying.
+      await Future.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+
       final response = await Dio().post(
         chatApiUrl,
         data: {'messages': recentConversation},
